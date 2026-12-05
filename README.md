@@ -48,15 +48,17 @@ GPLv3 (compatible with upstream PeerCastStation).
 
 The Windows x64 download is one 7z archive containing the installer, checksums, and a `licenses/` folder:
 
-- [PeerCast RS 1.3.0 for Windows x64](https://peercast-rs-downloads.fourgetkun.com/releases/1.3.0/PeerCastRS-1.3.0-windows-x64-installer.7z)
-- [7z SHA-256 checksum](https://peercast-rs-downloads.fourgetkun.com/releases/1.3.0/PeerCastRS-1.3.0-windows-x64-installer.7z.sha256) (`dff90c2b92ebeefc63e839de5ce4679c1569b9f5fe51a8364cc60901ecab09ef`)
-- [Bundled PCRPlayer corresponding source archive for PeerCast RS 1.3.0](https://peercast-rs-downloads.fourgetkun.com/releases/1.3.0/PCRPlayer-PeerCastRS-1.3.0-sources.7z)
-- [yt-dlp 2026.08.19 corresponding source archive](https://peercast-rs-downloads.fourgetkun.com/releases/1.3.0/yt-dlp-2026.08.19-sources.7z)
+- [PeerCast RS 1.3.1 for Windows x64](https://peercast-rs-downloads.fourgetkun.com/releases/1.3.1/PeerCastRS-1.3.1-windows-x64-installer.7z)
+- [7z SHA-256 checksum](https://peercast-rs-downloads.fourgetkun.com/releases/1.3.1/PeerCastRS-1.3.1-windows-x64-installer.7z.sha256) (`026174aee10e5b6f306ecbe4d4a44f1887d990d914a48787c0377ffe4773231e`)
+- [Bundled PCRPlayer corresponding source archive for PeerCast RS 1.3.1](https://peercast-rs-downloads.fourgetkun.com/releases/1.3.1/PCRPlayer-PeerCastRS-1.3.1-sources.7z)
+- [yt-dlp 2026.08.19 corresponding source archive](https://peercast-rs-downloads.fourgetkun.com/releases/1.3.1/yt-dlp-2026.08.19-sources.7z)
 - [PeerCast RS distribution site](https://fourgetkun.com/peercast-rs/)
 
 The window size uses physical pixels by default; enable the logical-size checkbox in Appearance to follow Windows display scaling. The Connections context menu can clear transient messages and the in-memory log without changing active connections or channel rules.
 
-Extract the archive and run `PeerCastRS_1.3.0_x64-setup.exe`. The completion page lets you choose whether to launch the app. An uninstaller is included and appears in Windows Installed Apps; settings and web cache are retained unless their removal is explicitly selected. Existing PeerCast RT installations migrate settings and shortcuts automatically on update.
+Extract the archive and run `PeerCastRS_1.3.1_x64-setup.exe`. The completion page lets you choose whether to launch the app. An uninstaller is included and appears in Windows Installed Apps; settings and web cache are retained unless their removal is explicitly selected. Existing PeerCast RT installations migrate settings and shortcuts automatically on update.
+
+Version 1.3.1 bundles PCRPlayer 0.27.1 to clear video remnants from the window frame after restoring from maximized or fullscreen playback.
 
 Version 1.3.0 renames the application from PeerCast RT to **PeerCast RS**, introduces automatic one-time migration of legacy PeerCast RT settings and Windows shortcuts/registry entries, and refactors the bundled PCRPlayer live bridge with RAII Win32 handle management, `%LOCALAPPDATA%\PeerCast RS\live-logs` startup logging, bounded log pruning, and an explicit recorder state machine.
 
@@ -78,7 +80,7 @@ Play opens the current live stream in the bundled PCRPlayer; the context menu al
 
 PCRPlayer's context menu can start and stop a separate MKV recording of a YouTube or Twitch live stream. Video and audio are copied without re-encoding; recording adds a second network connection. These recordings are managed by the player rather than the PeerCast RS recording queue. Public YouTube and Twitch streams were tested with audio and video; recording finalization and disconnect cleanup were also checked. Service changes can still affect extraction or availability.
 
-Before building a Windows installer, run `pwsh -File tools/prepare-youtube-helper.ps1 -ReleaseVersion 1.3.0`. This prepares the hash-pinned helper, license notices, and corresponding-source archive used by the existing packaging and publishing scripts. `tools/yt-dlp/lock.json` records all upstream source URLs and SHA-256 hashes; update it together with the helper version and embedded digest when changing yt-dlp.
+Before building a Windows installer, run `pwsh -File tools/prepare-youtube-helper.ps1 -ReleaseVersion 1.3.1`. This prepares the hash-pinned helper, license notices, and corresponding-source archive used by the existing packaging and publishing scripts. `tools/yt-dlp/lock.json` records all upstream source URLs and SHA-256 hashes; update it together with the helper version and embedded digest when changing yt-dlp.
 
 The modified PCRPlayer source and build inputs are in the matching corresponding-source archive above. The byte-preserving patch and portable live-runtime recipes are in `tools/pcrplayer/live/`. Build the minimal LGPL FFmpeg with `build-ffmpeg.ps1`, then run `tools/prepare-live-player.ps1 -PlayerSource <player-folder> -FfmpegBundle <runtime-bundle>` before packaging the player. It includes hash-pinned Node.js and FFmpeg binaries with their notices; the matching source release includes the FFmpeg source tarball and build configuration.
 

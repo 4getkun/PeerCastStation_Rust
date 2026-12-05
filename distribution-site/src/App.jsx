@@ -188,11 +188,11 @@ export function App() {
                 <a href="https://peercast-rs-downloads.fourgetkun.com/licenses/PCRPlayer-LICENSE.txt">PCRPlayer</a>
                 <a href="https://peercast-rs-downloads.fourgetkun.com/licenses/NotoSansJP-OFL.txt">Noto Sans JP — OFL</a>
                 <a href="https://peercast-rs-downloads.fourgetkun.com/licenses/Tabler-Icons-MIT.txt">Tabler Icons — MIT</a>
-                <a href="https://peercast-rs-downloads.fourgetkun.com/releases/1.3.0/licenses/yt-dlp/THIRD_PARTY_LICENSES.txt">yt-dlpと依存ライブラリのライセンス表示</a>
-                <a href="https://peercast-rs-downloads.fourgetkun.com/releases/1.3.0/licenses/PCRPlayer/Node-LICENSE.txt">Node.jsと依存ライブラリのライセンス表示</a>
-                <a href="https://peercast-rs-downloads.fourgetkun.com/releases/1.3.0/licenses/PCRPlayer/FFmpeg-LGPL-2.1.txt">FFmpeg — LGPL-2.1-or-later</a>
-                <a href="https://peercast-rs-downloads.fourgetkun.com/releases/1.3.0/PCRPlayer-PeerCastRS-1.3.0-sources.7z">同梱PCRPlayer 対応ソース</a>
-                <a href="https://peercast-rs-downloads.fourgetkun.com/releases/1.3.0/yt-dlp-2026.08.19-sources.7z">yt-dlp 2026.08.19 対応ソース</a>
+                <a href="https://peercast-rs-downloads.fourgetkun.com/releases/1.3.1/licenses/yt-dlp/THIRD_PARTY_LICENSES.txt">yt-dlpと依存ライブラリのライセンス表示</a>
+                <a href="https://peercast-rs-downloads.fourgetkun.com/releases/1.3.1/licenses/PCRPlayer/Node-LICENSE.txt">Node.jsと依存ライブラリのライセンス表示</a>
+                <a href="https://peercast-rs-downloads.fourgetkun.com/releases/1.3.1/licenses/PCRPlayer/FFmpeg-LGPL-2.1.txt">FFmpeg — LGPL-2.1-or-later</a>
+                <a href="https://peercast-rs-downloads.fourgetkun.com/releases/1.3.1/PCRPlayer-PeerCastRS-1.3.1-sources.7z">同梱PCRPlayer 対応ソース</a>
+                <a href="https://peercast-rs-downloads.fourgetkun.com/releases/1.3.1/yt-dlp-2026.08.19-sources.7z">yt-dlp 2026.08.19 対応ソース</a>
               </div>
               <div className="third-party-license">
                 <strong>このページのアイコン</strong>
@@ -223,17 +223,18 @@ export function App() {
               <div className="download-copy">
                 <p className="section-kicker">ダウンロード</p>
                 <h2 id="download-title">PeerCast RS for Windows</h2>
-                <p className="download-meta">Windows x64 <span>/</span> バージョン 1.3.0 <span>/</span> 7z形式</p>
+                <p className="download-meta">Windows x64 <span>/</span> バージョン 1.3.1 <span>/</span> 7z形式</p>
                 <p className="download-note">インストーラーとライセンス文書をひとつにまとめています。展開して、フォルダー内のセットアップを実行してください。</p>
-                <p className="download-checksum">SHA-256: <code>dff90c2b92ebeefc63e839de5ce4679c1569b9f5fe51a8364cc60901ecab09ef</code> · <a href="https://peercast-rs-downloads.fourgetkun.com/releases/1.3.0/PeerCastRS-1.3.0-windows-x64-installer.7z.sha256">チェックサム</a></p>
+                <p className="download-checksum">SHA-256: <code>026174aee10e5b6f306ecbe4d4a44f1887d990d914a48787c0377ffe4773231e</code> · <a href="https://peercast-rs-downloads.fourgetkun.com/releases/1.3.1/PeerCastRS-1.3.1-windows-x64-installer.7z.sha256">チェックサム</a></p>
+                <p className="download-note">同梱の PCRPlayer 0.27.1 で、最大化や全画面表示から戻した後に映像が枠に残る不具合を修正しました。</p>
                 <p className="download-note">セットアップにWindowsの発行元署名はありません。</p>
               </div>
               <div className="download-actions">
-              <a className="button button-primary download-button" href="https://peercast-rs-downloads.fourgetkun.com/releases/1.3.0/PeerCastRS-1.3.0-windows-x64-installer.7z">
+              <a className="button button-primary download-button" href="https://peercast-rs-downloads.fourgetkun.com/releases/1.3.1/PeerCastRS-1.3.1-windows-x64-installer.7z">
                 <IconArrowDown size={19} stroke={2} aria-hidden="true" />
                 Windows版をダウンロード
               </a>
-              <small><a href="https://peercast-rs-downloads.fourgetkun.com/releases/1.3.0/yt-dlp-2026.08.19-sources.7z">yt-dlp 2026.08.19 対応ソース（7z）</a></small>
+              <small><a href="https://peercast-rs-downloads.fourgetkun.com/releases/1.3.1/yt-dlp-2026.08.19-sources.7z">yt-dlp 2026.08.19 対応ソース（7z）</a></small>
               </div>
             </div>
           </div>
