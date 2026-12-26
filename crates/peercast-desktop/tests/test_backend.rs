@@ -20,6 +20,21 @@ async fn close_backend(backend: &DesktopBackend) {
         .expect("backend close failed");
 }
 
+// On a single-thread runtime, stop can precede the listener task's first poll.
+#[tokio::test]
+async fn immediate_stop_after_open_releases_the_listener() {
+    let dir = tempfile::tempdir().unwrap();
+    let backend = DesktopBackend::open(dir.path().join("desktop.json"))
+        .await
+        .unwrap();
+    let endpoint = backend.snapshot().await.unwrap().endpoint;
+    assert!(!backend.stop().await.unwrap().running);
+    let _listener = TcpListener::bind(endpoint.strip_prefix("http://").unwrap())
+        .await
+        .unwrap();
+    close_backend(&backend).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn clear_logs_only_clears_runtime_entries_and_rejects_closed_backend() {
     let dir = tempfile::tempdir().unwrap();

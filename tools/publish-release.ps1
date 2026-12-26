@@ -2,8 +2,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$PlayerArchive,
-    [string]$Version = '1.3.1',
-    [string]$ReleaseNotes = '同梱の PCRPlayer を 0.27.1 に更新し、最大化や全画面表示からの復元後に映像が枠に残る不具合を修正しました。',
+    [string]$Version = '1.3.2',
+    [string]$ReleaseNotes = '同梱の PCRPlayer 0.27.2 で、表示倍率の異なる画面に移動すると最小化ボタンが消える不具合を修正しました。配信の受信処理を軽量化し、応答がない接続の再試行と起動直後の終了処理を修正しました。',
     [string]$WorkDirectory = '',
     [string]$ReleaseDirectory = '',
     [switch]$SkipBuild,

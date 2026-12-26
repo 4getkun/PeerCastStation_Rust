@@ -169,6 +169,7 @@ async fn attempt(
     lease.sent(request.len());
     let mut pending = BytesMut::new();
     let mut chunk = [0u8; peercast_pcp::packet::SPLIT_BODY_DATALEN];
+    let mut accepted = false;
     let mut media_received = false;
     let mut header_received = false;
     loop {
@@ -196,6 +197,7 @@ async fn attempt(
             };
             match event {
                 Some(RelayEvent::Connected200) => {
+                    accepted = true;
                     runtime.log.log(
                         LogLevel::Info,
                         "relay",
@@ -266,11 +268,10 @@ async fn attempt(
                 }
                 Some(RelayEvent::MediaChunk(content)) => {
                     media_received |= !content.data.is_empty();
-                    let was_available = channel.snapshot().await.available;
-                    channel
+                    if channel
                         .publish(content.pos, content.data, content.cont_flags)
-                        .await;
-                    if !was_available {
+                        .await
+                    {
                         runtime.channel_changed(channel).await;
                     }
                 }
@@ -302,13 +303,12 @@ async fn attempt(
         pending = input
             .try_into_mut()
             .unwrap_or_else(|bytes| BytesMut::from(bytes.as_ref()));
-        // The initial media header can arrive after a keyframe interval or
-        // parent selection. Keep the normal live-stream timeout once media
-        // arrives, but allow startup to complete before reconnecting.
-        let read_timeout = if media_received {
-            io_timeout
-        } else {
+        // Only an accepted stream may need extra time for its first keyframe.
+        // Silent peers and 503 responses must honor the configured timeout.
+        let read_timeout = if accepted && !media_received {
             io_timeout.max(Duration::from_secs(30))
+        } else {
+            io_timeout
         };
         let n = tokio::time::timeout(read_timeout, stream.read(&mut chunk))
             .await

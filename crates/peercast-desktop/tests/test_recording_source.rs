@@ -187,10 +187,21 @@ async fn recording_source_rejects_invalid_cached_tracker_without_persisting() {
     directory_task.await.unwrap();
     let before = ConfigManager::new(&path).load().unwrap();
     let endpoint = backend.snapshot().await.unwrap().endpoint;
-    assert!(backend
-        .open_recording_source(CHANNEL_ID, "Fixture")
-        .await
-        .is_err());
+    assert_eq!(
+        backend
+            .open_recording_source(CHANNEL_ID, "Fixture")
+            .await
+            .err()
+            .as_deref(),
+        Some("録画用の接続先を持たない掲載情報です")
+    );
+    assert_eq!(
+        backend
+            .prepare_yp_channel(CHANNEL_ID, "Fixture")
+            .await
+            .unwrap_err(),
+        "視聴用の接続先を持たない掲載情報です"
+    );
     assert_eq!(ConfigManager::new(&path).load().unwrap(), before);
     assert_eq!(backend.snapshot().await.unwrap().endpoint, endpoint);
     close_backend(&backend).await;

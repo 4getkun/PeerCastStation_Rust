@@ -370,6 +370,31 @@ struct RunningBackend {
     task: JoinHandle<Result<(), String>>,
 }
 
+impl RunningBackend {
+    async fn stop(mut self, server: &str, tasks: &str) -> Result<(), String> {
+        // The listener owns normal runtime shutdown. It may still be waiting for
+        // its first poll, where run_on_listener calls runtime.start().
+        let _ = self.shutdown.send(ShutdownReason::AdminRpc);
+        let result = match tokio::time::timeout(Duration::from_secs(5), &mut self.task).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(error)) => Err(error.to_string()),
+            Err(_) => {
+                self.task.abort();
+                let _ = self.task.await;
+                Err(format!("{server}の終了がタイムアウトしました"))
+            }
+        };
+        if let Err(error) = result {
+            self.runtime.shutdown().await;
+            return Err(error);
+        }
+        self.tracker
+            .wait_for_drain(Duration::from_secs(5))
+            .await
+            .map_err(|count| format!("{tasks}が{count}件残っています"))
+    }
+}
+
 pub struct RecordingSource {
     pub stream_url: String,
     pub name: String,
@@ -386,25 +411,10 @@ impl RecordingSource {
     }
 
     pub async fn close(&mut self) -> Result<(), String> {
-        let Some(mut running) = self.running.take() else {
+        let Some(running) = self.running.take() else {
             return Ok(());
         };
-        running.runtime.shutdown().await;
-        let _ = running.shutdown.send(ShutdownReason::AdminRpc);
-        match tokio::time::timeout(Duration::from_secs(5), &mut running.task).await {
-            Ok(result) => result.map_err(|error| error.to_string())??,
-            Err(_) => {
-                running.task.abort();
-                let _ = running.task.await;
-                return Err("録画用HTTPサーバーの終了がタイムアウトしました".into());
-            }
-        }
-        running
-            .tracker
-            .wait_for_drain(Duration::from_secs(5))
-            .await
-            .map_err(|count| format!("録画用タスクが{count}件残っています"))?;
-        Ok(())
+        running.stop("録画用HTTPサーバー", "録画用タスク").await
     }
 }
 
@@ -415,6 +425,40 @@ struct Inner {
     desktop: DesktopPreferences,
     directory_channels: Vec<serde_json::Value>,
     last_probe: Option<ProbeResult>,
+}
+
+impl Inner {
+    fn directory_source(
+        &self,
+        channel_id: &str,
+        yellow_page: &str,
+        action: &str,
+    ) -> Result<(serde_json::Value, SocketAddr), String> {
+        let entry = self
+            .directory_channels
+            .iter()
+            .find(|entry| {
+                entry["channelId"]
+                    .as_str()
+                    .is_some_and(|id| id.eq_ignore_ascii_case(channel_id))
+                    && entry["yellowPage"].as_str() == Some(yellow_page)
+            })
+            .ok_or("一覧を更新してチャンネルを選択してください")?;
+        if channel_id.eq_ignore_ascii_case(CHANNEL_ID) {
+            return Err(format!(
+                "接続テスト用IDと重複するチャンネルは{action}できません"
+            ));
+        }
+        let endpoint: SocketAddr = entry["tracker"]
+            .as_str()
+            .unwrap_or_default()
+            .parse()
+            .map_err(|_| "チャンネルの接続先が正しくありません")?;
+        if endpoint.port() == 0 || endpoint.ip().is_unspecified() || endpoint.ip().is_multicast() {
+            return Err(format!("{action}用の接続先を持たない掲載情報です"));
+        }
+        Ok((entry.clone(), endpoint))
+    }
 }
 
 pub struct DesktopBackend {
@@ -673,23 +717,8 @@ impl DesktopBackend {
         })
     }
 
-    async fn stop_running(&self, mut running: RunningBackend) -> Result<(), String> {
-        running.runtime.shutdown().await;
-        let _ = running.shutdown.send(ShutdownReason::AdminRpc);
-        let result = tokio::time::timeout(Duration::from_secs(5), &mut running.task).await;
-        match result {
-            Ok(result) => result.map_err(|error| error.to_string())??,
-            Err(_) => {
-                running.task.abort();
-                let _ = running.task.await;
-                return Err("HTTPサーバーの終了がタイムアウトしました".into());
-            }
-        }
-        running
-            .tracker
-            .wait_for_drain(Duration::from_secs(5))
-            .await
-            .map_err(|count| format!("終了待ちのタスクが{count}件残っています"))?;
+    async fn stop_running(&self, running: RunningBackend) -> Result<(), String> {
+        running.stop("HTTPサーバー", "終了待ちのタスク").await?;
         self.log.log(
             LogLevel::Info,
             "desktop",
@@ -801,6 +830,10 @@ impl DesktopBackend {
     }
 
     pub async fn get_yp_channels(&self, refresh: bool) -> Result<serde_json::Value, String> {
+        self.yp_entries(refresh).await.map(serde_json::Value::Array)
+    }
+
+    async fn yp_entries(&self, refresh: bool) -> Result<Vec<serde_json::Value>, String> {
         self.check_open()?;
         let runtime = {
             let inner = self.inner.lock().await;
@@ -812,26 +845,25 @@ impl DesktopBackend {
                     .runtime,
             )
         };
-        let rows = runtime.yellow_page_directory().channels(refresh).await?;
-        let entries = rows
-            .as_array()
-            .ok_or("イエローページ一覧の形式が正しくありません")?;
+        let serde_json::Value::Array(entries) =
+            runtime.yellow_page_directory().channels(refresh).await?
+        else {
+            return Err("イエローページ一覧の形式が正しくありません".into());
+        };
         self.check_open()?;
         let mut inner = self.inner.lock().await;
-        if !inner
+        let running = inner
             .running
             .as_ref()
-            .is_some_and(|r| Arc::ptr_eq(&r.runtime, &runtime))
-        {
-            return Err("設定が変更されました。一覧を更新してください".into());
-        }
+            .filter(|r| Arc::ptr_eq(&r.runtime, &runtime))
+            .ok_or("設定が変更されました。一覧を更新してください")?;
         let decorated = decorate_channels(
             entries.clone(),
             &inner.desktop.channel_rules,
-            &format!("http://{}", inner.running.as_ref().unwrap().addr),
+            &format!("http://{}", running.addr),
         )?;
-        inner.directory_channels = entries.clone();
-        Ok(serde_json::Value::Array(decorated))
+        inner.directory_channels = entries;
+        Ok(decorated)
     }
 
     pub async fn preview_channel_rules(
@@ -870,10 +902,7 @@ impl DesktopBackend {
     }
 
     pub async fn recording_directory(&self) -> Result<Vec<serde_json::Value>, String> {
-        let rows = self.get_yp_channels(false).await?;
-        rows.as_array()
-            .cloned()
-            .ok_or_else(|| "イエローページ一覧の形式が正しくありません".into())
+        self.yp_entries(false).await
     }
 
     pub async fn enqueue_recording(
@@ -937,6 +966,24 @@ impl DesktopBackend {
         self.snapshot().await
     }
 
+    async fn wait_for_yp_media(
+        &self,
+        channel: &RuntimeChannel,
+        action: &str,
+    ) -> Result<(), String> {
+        let deadline = Instant::now() + Duration::from_secs(45);
+        while !channel.is_available().await {
+            self.check_open()?;
+            if Instant::now() >= deadline {
+                return Err(format!(
+                    "配信元への接続がまだ完了していません。状態を確認して再度{action}してください"
+                ));
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        Ok(())
+    }
+
     pub async fn open_recording_source(
         &self,
         channel_id: &str,
@@ -944,35 +991,14 @@ impl DesktopBackend {
     ) -> Result<RecordingSource, String> {
         let _operation = self.operation.lock().await;
         self.check_open()?;
-        let (limits, desktop, entry) = {
+        let (limits, desktop, entry, endpoint) = {
             let inner = self.inner.lock().await;
             if inner.running.is_none() {
                 return Err("バックエンドを起動してください".into());
             }
-            let entry = inner
-                .directory_channels
-                .iter()
-                .find(|entry| {
-                    entry["channelId"]
-                        .as_str()
-                        .is_some_and(|id| id.eq_ignore_ascii_case(channel_id))
-                        && entry["yellowPage"].as_str() == Some(yellow_page)
-                })
-                .cloned()
-                .ok_or("一覧を更新してチャンネルを選択してください")?;
-            (inner.limits.clone(), inner.desktop.clone(), entry)
+            let (entry, endpoint) = inner.directory_source(channel_id, yellow_page, "録画")?;
+            (inner.limits.clone(), inner.desktop.clone(), entry, endpoint)
         };
-        if channel_id.eq_ignore_ascii_case(CHANNEL_ID) {
-            return Err("接続テスト用IDと重複するチャンネルは録画できません".into());
-        }
-        let endpoint: SocketAddr = entry["tracker"]
-            .as_str()
-            .unwrap_or_default()
-            .parse()
-            .map_err(|_| "チャンネルの接続先が正しくありません")?;
-        if endpoint.port() == 0 || endpoint.ip().is_unspecified() || endpoint.ip().is_multicast() {
-            return Err("録画用の接続先を持たない掲載情報です".into());
-        }
         let name = entry["name"].as_str().unwrap_or("名称未設定").to_owned();
         let content_type = entry["contentType"].as_str().unwrap_or("RAW").to_owned();
         let title = entry["description"]
@@ -1009,20 +1035,9 @@ impl DesktopBackend {
                 return Err(error.to_string());
             }
         };
-        let deadline = Instant::now() + Duration::from_secs(45);
-        while !channel.snapshot().await.available {
-            if let Err(error) = self.check_open() {
-                self.stop_running(running).await?;
-                return Err(error);
-            }
-            if Instant::now() >= deadline {
-                self.stop_running(running).await?;
-                return Err(
-                    "配信元への接続がまだ完了していません。状態を確認して再度録画してください"
-                        .into(),
-                );
-            }
-            tokio::time::sleep(Duration::from_millis(25)).await;
+        if let Err(error) = self.wait_for_yp_media(&channel, "録画").await {
+            self.stop_running(running).await?;
+            return Err(error);
         }
         let stream_url = format!("http://{}/stream/{id}", running.addr);
         if let Err(error) = self.check_open() {
@@ -1043,7 +1058,7 @@ impl DesktopBackend {
         channel_id: &str,
         yellow_page: &str,
     ) -> Result<PreparedYpChannel, String> {
-        let (running, entry) = {
+        let (running, entry, endpoint) = {
             let inner = self.inner.lock().await;
             let running = if self.external.is_none() {
                 Some(
@@ -1055,33 +1070,13 @@ impl DesktopBackend {
             } else {
                 None
             };
-            let entry = inner
-                .directory_channels
-                .iter()
-                .find(|entry| {
-                    entry["channelId"]
-                        .as_str()
-                        .is_some_and(|id| id.eq_ignore_ascii_case(channel_id))
-                        && entry["yellowPage"].as_str() == Some(yellow_page)
-                })
-                .cloned()
-                .ok_or("一覧を更新してチャンネルを選択してください")?;
+            let (entry, endpoint) = inner.directory_source(channel_id, yellow_page, "視聴")?;
             (
                 running.map(|running| (Arc::clone(&running.runtime), running.addr)),
                 entry,
+                endpoint,
             )
         };
-        if channel_id.eq_ignore_ascii_case(CHANNEL_ID) {
-            return Err("接続テスト用IDと重複するチャンネルは視聴できません".into());
-        }
-        let endpoint: SocketAddr = entry["tracker"]
-            .as_str()
-            .unwrap_or_default()
-            .parse()
-            .map_err(|_| "チャンネルの接続先が正しくありません")?;
-        if endpoint.port() == 0 || endpoint.ip().is_unspecified() || endpoint.ip().is_multicast() {
-            return Err("視聴用の接続先を持たない掲載情報です".into());
-        }
         if let Some(external) = &self.external {
             let playlist_url = external.stream_url(channel_id, endpoint)?;
             self.check_open()?;
@@ -1092,10 +1087,9 @@ impl DesktopBackend {
             });
         }
         let (runtime, addr) = running.ok_or("バックエンドを起動してください")?;
-        let name = entry["name"].as_str().unwrap_or("名称未設定").to_owned();
         let config = ChannelConfig {
             channel_id: channel_id.to_ascii_uppercase(),
-            name: name.clone(),
+            name: entry["name"].as_str().unwrap_or("名称未設定").to_owned(),
             container_type: entry["contentType"].as_str().unwrap_or("RAW").to_owned(),
             source: ChannelSource::Relay { endpoint },
             metadata: directory_metadata(&entry),
@@ -1136,17 +1130,7 @@ impl DesktopBackend {
             .prepare_yp_channel_inner(channel_id, yellow_page)
             .await?;
         if let Some(channel) = &prepared.channel {
-            let deadline = Instant::now() + Duration::from_secs(45);
-            while !channel.snapshot().await.available {
-                self.check_open()?;
-                if Instant::now() >= deadline {
-                    return Err(
-                        "配信元への接続がまだ完了していません。状態を確認して再度視聴してください"
-                            .into(),
-                    );
-                }
-                tokio::time::sleep(Duration::from_millis(25)).await;
-            }
+            self.wait_for_yp_media(channel, "視聴").await?;
         } else if let Some(external) = &self.external {
             external.wait_for_media(&prepared.playlist_url).await?;
         } else {
@@ -1405,7 +1389,7 @@ async fn probe(
     push.write_all(b"\r\n")
         .await
         .map_err(|error| error.to_string())?;
-    while !channel.snapshot().await.available {
+    while !channel.is_available().await {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     let client = reqwest::Client::builder()

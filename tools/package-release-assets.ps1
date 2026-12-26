@@ -2,7 +2,7 @@
     [Parameter(Mandatory = $true)][string]$InstallerPath,
     [Parameter(Mandatory = $true)][string]$PackageStage,
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
-    [string]$Version = '1.3.1'
+    [string]$Version = '1.3.2'
 )
 
 $ErrorActionPreference = 'Stop'

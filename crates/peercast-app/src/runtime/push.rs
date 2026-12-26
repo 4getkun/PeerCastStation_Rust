@@ -461,9 +461,7 @@ async fn publish_outputs(
                     runtime.channel_changed(channel).await;
                 }
                 DemuxOutput::Content { pos, bytes, flags } => {
-                    let was_available = channel.snapshot().await.available;
-                    channel.publish(pos, bytes, flags).await;
-                    if !was_available {
+                    if channel.publish(pos, bytes, flags).await {
                         runtime.channel_changed(channel).await;
                     }
                 }

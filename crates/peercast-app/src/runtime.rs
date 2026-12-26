@@ -200,13 +200,16 @@ impl RuntimeChannel {
         Ok(())
     }
 
-    async fn publish(&self, pos: i64, data: Bytes, flags: ContinuationFlags) {
+    /// Returns true only when this packet makes the channel available.
+    async fn publish(&self, pos: i64, data: Bytes, flags: ContinuationFlags) -> bool {
         let mut state = self.state.lock().await;
         let content = Content::new(state.header.epoch, self.started.elapsed(), pos, data, flags);
         state.ring.push(content.clone());
+        let became_available = !state.available;
         state.available = true;
         // Publishing and subscribing share this lock: replay and live packets cannot overlap or gap.
         let _ = self.events.send(StreamEvent::Body(content));
+        became_available
     }
 
     async fn offline(&self) {
@@ -217,6 +220,11 @@ impl RuntimeChannel {
 
     pub fn config(&self) -> &ChannelConfig {
         &self.config
+    }
+
+    /// Reads the stream's availability flag without collecting connection diagnostics.
+    pub async fn is_available(&self) -> bool {
+        self.state.lock().await.available
     }
 
     pub async fn snapshot(&self) -> RuntimeChannelSnapshot {
@@ -540,7 +548,7 @@ impl AppRuntime {
             if let Some(existing) = existing {
                 existing
             } else {
-                let channel = Arc::new(RuntimeChannel::new(config.clone(), &self.config)?);
+                let channel = Arc::new(RuntimeChannel::new(config, &self.config)?);
                 dynamic.insert(id, Arc::clone(&channel));
                 channel
             }
@@ -692,7 +700,7 @@ impl AppRuntime {
                         announcement.comment = channel.config.metadata.comment.clone();
                         announcement.url = channel.config.metadata.contact_url.clone();
                         announcement.bitrate_kbps = channel.config.metadata.bitrate;
-                        let available = channel.snapshot().await.available;
+                        let available = channel.is_available().await;
                         announcement.is_receiving = available;
                         announcement.is_playable = available;
                         announcement.is_relayable =
@@ -928,4 +936,35 @@ async fn write_empty<W: AsyncWrite + Unpin>(writer: &mut W, status: &str) -> io:
                 .as_bytes(),
         )
         .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn publish_reports_only_transitions_to_available() {
+        let config = ChannelConfig {
+            channel_id: "11111111111111111111111111111111".into(),
+            ..Default::default()
+        };
+        let channel = RuntimeChannel::new(config, &AppConfig::default()).unwrap();
+        let packet = |pos| channel.publish(pos, Bytes::from_static(b"x"), ContinuationFlags::NONE);
+
+        assert!(!channel.is_available().await);
+        assert!(packet(0).await);
+        assert!(channel.is_available().await);
+        assert!(!packet(1).await);
+        channel.offline().await;
+        assert!(!channel.is_available().await);
+        assert!(packet(2).await);
+        channel.begin_epoch().await;
+        assert!(!channel.is_available().await);
+        channel
+            .set_header(Bytes::from_static(b"header"), 0)
+            .await
+            .unwrap();
+        assert!(channel.is_available().await);
+        assert!(!packet(6).await);
+    }
 }
