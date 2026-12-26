@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$PlayerSource)
+﻿param([Parameter(Mandatory=$true)][string]$PlayerSource)
 $ErrorActionPreference = 'Stop'
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $workspace = [IO.Path]::GetFullPath((Join-Path $repo 'target\pcrplayer-font-build-20261027'))
@@ -126,7 +126,7 @@ $captionText = [IO.File]::ReadAllText($captionHeader).Replace("`r`n", "`n").Repl
 [IO.File]::WriteAllText((Join-Path $player 'CaptionFont.h'), $captionText, [Text.UTF8Encoding]::new($false))
 
 $expectedAfter = @{
-    'CaptionFont.h'='3349f4202a38957c826e6f9b6fe84cf09b8dd1484f7d2660723848ec7d5eafc3'
+    'CaptionFont.h'='a1a2b62818767cd3b08043310da264f6fea2f61bddf269220a2ab69f77744585'
     'SerializeDisplay.h'='1bf53721b7e4d3dfd563692f5d9a00c0734547cb49f5af82ba81d55d55b1070a'
     'Serialize.h'='ba93ea2b80d1e341496981db003d914da7ab734ada67bc9a4f5384ca0dd264e9'
     'MainDlg.cpp'='c5086f6eabbac9178ac8831e2ef3b589529c4cf8eb7d3a91a9cf9225ed487d63'

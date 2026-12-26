@@ -13,7 +13,7 @@
 // a client child, so its font does not depend on Windows' system caption font.
 namespace player_caption {
 const UINT_PTR SubclassId = 0x50435246;
-struct State { HWND child = nullptr; HFONT font = nullptr; int height = 0; bool styled = false; bool enabled = true; };
+struct State { HWND child = nullptr; HFONT font = nullptr; int frameHeight = 0; bool enabled = true; };
 inline LRESULT CALLBACK Procedure(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
 inline bool HasCaption(HWND window) {
     DWORD_PTR reference = 0;
@@ -21,10 +21,12 @@ inline bool HasCaption(HWND window) {
         && !reinterpret_cast<State*>(reference)->enabled) return false;
     return (GetWindowLongPtrW(window, GWL_STYLE) & WS_CAPTION) == WS_CAPTION;
 }
+inline int BorderX() { return GetSystemMetrics(SM_CXFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER); }
+inline int BorderY() { return GetSystemMetrics(SM_CYFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER); }
 inline int Height(HWND window) {
     DWORD_PTR reference = 0;
     return HasCaption(window) && GetWindowSubclass(window, Procedure, SubclassId, &reference)
-        ? GetSystemMetrics(SM_CYCAPTION) + GetSystemMetrics(SM_CYFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER) : 0;
+        ? GetSystemMetrics(SM_CYCAPTION) + BorderY() : 0;
 }
 inline LRESULT CALLBACK CaptionProcedure(HWND window, UINT message, WPARAM wp, LPARAM lp) {
     if (message == WM_NCCREATE) {
@@ -34,8 +36,7 @@ inline LRESULT CALLBACK CaptionProcedure(HWND window, UINT message, WPARAM wp, L
     State* state = reinterpret_cast<State*>(GetWindowLongPtrW(window, GWLP_USERDATA));
     if (message == WM_NCHITTEST) {
         RECT bounds = {}; GetWindowRect(window, &bounds);
-        const int grip = GetSystemMetrics(SM_CYFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
-        return GET_Y_LPARAM(lp) - bounds.top < grip ? HTTRANSPARENT : HTCLIENT;
+        return GET_Y_LPARAM(lp) - bounds.top < BorderY() ? HTTRANSPARENT : HTCLIENT;
     }
     if (message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK || message == WM_RBUTTONUP) {
         POINT point = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) }; ClientToScreen(window, &point);
@@ -69,9 +70,9 @@ inline LRESULT CALLBACK CaptionProcedure(HWND window, UINT message, WPARAM wp, L
         SelectObject(memory, state->font);
         SetBkMode(memory, TRANSPARENT); SetTextColor(memory, RGB(36, 29, 55));
         const int iconSize = GetSystemMetrics(SM_CXSMICON);
-        const int inset = (std::max)(4, state->height / 7);
+        const int inset = (std::max)(4, state->frameHeight / 7);
         HICON icon = reinterpret_cast<HICON>(SendMessageW(GetParent(window), WM_GETICON, ICON_SMALL, 0));
-        if (icon) DrawIconEx(memory, inset, (state->height - iconSize) / 2, icon,
+        if (icon) DrawIconEx(memory, inset, (state->frameHeight - iconSize) / 2, icon,
             iconSize, iconSize, 0, nullptr, DI_NORMAL);
         RECT text = rc; text.left = inset * 2 + iconSize; text.right -= inset;
         const int length = (std::min)(GetWindowTextLengthW(GetParent(window)) + 1, 4096);
@@ -89,34 +90,63 @@ inline LRESULT CALLBACK CaptionProcedure(HWND window, UINT message, WPARAM wp, L
     }
     return DefWindowProcW(window, message, wp, lp);
 }
-inline void ApplyFrame(HWND window, State* state) {
-    // Fullscreen toggles recreate the native frame. Reapply the DWM extension
-    // when returning to a captioned window, without changing system settings.
-    state->styled = true;
-    const DWMNCRENDERINGPOLICY policy = DWMNCRP_ENABLED;
+inline void UpdateFrame(HWND window, State* state, int height) {
+    if (state->frameHeight == height) return;
+    state->frameHeight = height;
+
+    const bool active = height != 0;
+    const DWMNCRENDERINGPOLICY policy = active ? DWMNCRP_ENABLED : DWMNCRP_USEWINDOWSTYLE;
     DwmSetWindowAttribute(window, DWMWA_NCRENDERING_POLICY, &policy, sizeof(policy));
-    const DWORD captionColor = RGB(245, 243, 250);
+    const DWORD captionColor = active ? RGB(245, 243, 250) : 0xffffffff;
     DwmSetWindowAttribute(window, static_cast<DWMWINDOWATTRIBUTE>(35), &captionColor, sizeof(captionColor));
-    WTA_OPTIONS options = { WTNCA_NODRAWCAPTION | WTNCA_NODRAWICON,
-        WTNCA_NODRAWCAPTION | WTNCA_NODRAWICON };
+
+    const DWORD themeFlags = WTNCA_NODRAWCAPTION | WTNCA_NODRAWICON;
+    WTA_OPTIONS options = { active ? themeFlags : 0, themeFlags };
     SetWindowThemeAttribute(window, WTA_NONCLIENT, &options, sizeof(options));
-    MARGINS margins = { 0, 0, Height(window), 0 };
+    MARGINS margins = { 0, 0, height, 0 };
     DwmExtendFrameIntoClientArea(window, &margins);
+    InvalidateRect(window, nullptr, FALSE);
+}
+inline int CaptionRight(HWND window, int clientWidth) {
+    // DWM button bounds can mix the monitor's button width with the system-DPI
+    // window width. TITLEBARINFOEX and ClientToScreen use the same coordinates.
+    POINT origin = {};
+    ClientToScreen(window, &origin);
+    TITLEBARINFOEX title = {};
+    title.cbSize = sizeof(title);
+    SendMessageW(window, WM_GETTITLEBARINFOEX, 0, reinterpret_cast<LPARAM>(&title));
+    LONG right = clientWidth;
+    // Indices 2 through 5 are minimize, maximize, help and close.
+    for (int i = 2; i <= CCHILDREN_TITLEBAR; ++i) {
+        const RECT& button = title.rgrect[i];
+        if (!(title.rgstate[i] & STATE_SYSTEM_INVISIBLE) && !IsRectEmpty(&button)
+            && button.right > origin.x) {
+            right = (std::min)(right, button.left - origin.x);
+        }
+    }
+    if (right < clientWidth) return right;
+
+    // The native controls may not be available yet during window creation.
+    RECT outer = {}, buttons = {};
+    if (GetWindowRect(window, &outer)
+        && SUCCEEDED(DwmGetWindowAttribute(window, DWMWA_CAPTION_BUTTON_BOUNDS, &buttons, sizeof(buttons)))
+        && !IsRectEmpty(&buttons)) {
+        return (std::min)(right, buttons.left - (origin.x - outer.left));
+    }
+    return clientWidth - 3 * GetSystemMetrics(SM_CXSIZE);
 }
 inline void Layout(HWND window, State* state) {
     if (!state->child) return;
-    state->height = Height(window);
-    if (!state->height || IsIconic(window)) { state->styled = false; ShowWindow(state->child, SW_HIDE); return; }
-    if (!state->styled) ApplyFrame(window, state);
+    const int height = Height(window);
+    UpdateFrame(window, state, height);
+    if (!height || IsIconic(window)) {
+        ShowWindow(state->child, SW_HIDE);
+        return;
+    }
     RECT rc = {}; GetClientRect(window, &rc);
-    POINT origin = {}; ClientToScreen(window, &origin);
-    RECT outer = {}; GetWindowRect(window, &outer);
-    RECT buttons = {};
-    int width = (std::max)(0L, rc.right - 3 * GetSystemMetrics(SM_CXSIZE));
-    if (SUCCEEDED(DwmGetWindowAttribute(window, DWMWA_CAPTION_BUTTON_BOUNDS, &buttons, sizeof(buttons)))
-        && buttons.left > origin.x - outer.left) width = buttons.left - (origin.x - outer.left);
-    const int border = GetSystemMetrics(SM_CXFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
-    SetWindowPos(state->child, HWND_TOP, border, 0, (std::max)(0, width - border), state->height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    const int border = BorderX();
+    const int width = (std::max)(0, CaptionRight(window, rc.right) - border);
+    SetWindowPos(state->child, HWND_TOP, border, 0, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     InvalidateRect(state->child, nullptr, FALSE);
 }
 inline LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM wp, LPARAM lp,
@@ -128,17 +158,16 @@ inline LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM wp, LPARAM l
         return DefSubclassProc(window, message, wp, lp);
     }
     if (message == WM_NCCALCSIZE && HasCaption(window)) {
-        // Returning the unmodified window rect makes the whole frame client,
-        // as in Microsoft's DWM custom-frame example.
-        return 0;
+        // Keep the whole window client-sized and discard the old frame pixels
+        // on resize so the former video area cannot be copied into the frame.
+        return wp ? WVR_REDRAW : 0;
     }
     if (message == WM_NCHITTEST && HasCaption(window)) {
         LRESULT hit = 0;
         if (DwmDefWindowProc(window, message, wp, lp, &hit) && hit != HTCLIENT && hit != HTNOWHERE) return hit;
         RECT bounds = {}; GetWindowRect(window, &bounds);
         const int x = GET_X_LPARAM(lp) - bounds.left, y = GET_Y_LPARAM(lp) - bounds.top;
-        const int gripX = GetSystemMetrics(SM_CXFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
-        const int gripY = GetSystemMetrics(SM_CYFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
+        const int gripX = BorderX(), gripY = BorderY();
         const bool left = x < gripX, right = x >= bounds.right - bounds.left - gripX;
         const bool top = y < gripY, bottom = y >= bounds.bottom - bounds.top - gripY;
         if (GetWindowLongPtrW(window, GWL_STYLE) & WS_THICKFRAME) {
@@ -167,16 +196,14 @@ inline void SetFrameVisible(HWND window, bool enabled) {
     if (!GetWindowSubclass(window, Procedure, SubclassId, &reference)) return;
     State* state = reinterpret_cast<State*>(reference);
     if (state->enabled == enabled) return;
-    state->enabled = enabled; state->styled = false;
-    if (!enabled) { MARGINS empty = {}; DwmExtendFrameIntoClientArea(window, &empty); }
+    state->enabled = enabled;
     SetWindowPos(window, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     Layout(window, state);
 }
 inline void AdjustContent(HWND window, RECT& rc) {
     const int height = Height(window);
     if (!height) return;
-    const int borderX = GetSystemMetrics(SM_CXFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
-    const int borderY = GetSystemMetrics(SM_CYFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
+    const int borderX = BorderX(), borderY = BorderY();
     rc.left += borderX; rc.right = (std::max)(rc.left, rc.right - borderX);
     rc.top += height; rc.bottom = (std::max)(rc.top, rc.bottom - borderY);
 }
@@ -201,7 +228,7 @@ inline bool Install(HWND window, bool frameVisible) {
         RemoveWindowSubclass(window, Procedure, SubclassId);
         DeleteObject(state->font); delete state; return false;
     }
-    ApplyFrame(window, state);
+    UpdateFrame(window, state, Height(window));
     SetWindowPos(window, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     Layout(window, state);
     return true;
